@@ -42,3 +42,17 @@ class Theme:
     HIT_AREA_HEIGHT: Final[int] = 42
 
     FONT_FAMILY: Final[str] = "Segoe UI"
+
+
+CONNECTION_STATUS_STYLES: Final[dict[str, tuple[str, str]]] = {
+    "CONNECTED": ("● Connected", "#10B981"),
+    "CONNECTING": ("○ Connecting...", "#F59E0B"),
+    "RECONNECTING": ("○ Reconnecting...", "#F59E0B"),
+}
+
+
+def format_connection_status(status: str) -> tuple[str, str]:
+    """Return display label and hex color for a connection status string."""
+    normalized = (status or "").upper()
+    return CONNECTION_STATUS_STYLES.get(normalized, ("✕ Disconnected", "#EF4444"))
+

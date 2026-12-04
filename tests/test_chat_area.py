@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import sys
+import time
 from unittest.mock import MagicMock
 
 import customtkinter
@@ -23,12 +24,22 @@ from messaging_app.ui.theme import Theme
 @pytest.fixture(scope="module")
 def root():
     """Shared CTk root window for chat area tests to avoid repeated Tk interpreter cycles."""
-    r = customtkinter.CTk()
+    r = None
+    for attempt in range(4):
+        try:
+            r = customtkinter.CTk()
+            break
+        except Exception:
+            if attempt == 3:
+                raise
+            time.sleep(0.15)
+    assert r is not None
     yield r
     try:
         r.destroy()
     except Exception:
         pass
+    time.sleep(0.05)
 
 
 @pytest.fixture(autouse=True)

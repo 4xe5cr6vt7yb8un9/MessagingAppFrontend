@@ -137,10 +137,9 @@ NexusChat is configured via environment variables or a local `.env` file in the 
 |---|---|---|---|
 | `SERVER_IP` | `str` | `127.0.0.1` | Remote TCP server IP address or hostname |
 | `SERVER_PORT` | `int` | `9000` | Remote TCP server port number (1-65535) |
-| `CLIENT_USER_ID` | `str` | `user-001` | Unique identifier for the local authenticated user |
-| `CLIENT_USERNAME` | `str` | `aiden` | Handle/username for the local user |
-| `CLIENT_DISPLAY_NAME`| `str` | `Aiden Pear` | Full display name for the local user |
-| `LOCAL_DB_PATH` | `str` | `data/chat.db` | Filesystem path to the local SQLite database cache |
+| `LOCAL_DB_PATH` | `str` | `data/chat_cache.db` | Base path for per-user SQLite cache databases |
+
+User identity is chosen interactively on launch via the **Login Screen** (`@username`) rather than in `.env`. Each signed-in user gets an isolated cache file (e.g., `data/chat_cache_alice.db`).
 
 ### Example `.env` File
 
@@ -151,13 +150,8 @@ Create a `.env` file in the project root:
 SERVER_IP=127.0.0.1
 SERVER_PORT=9000
 
-# Client Identity
-CLIENT_USER_ID=user-001
-CLIENT_USERNAME=aiden
-CLIENT_DISPLAY_NAME=Aiden Pear
-
 # Storage
-LOCAL_DB_PATH=data/chat.db
+LOCAL_DB_PATH=data/chat_cache.db
 ```
 
 ---
@@ -360,14 +354,13 @@ Usage: python -m src.messaging_app.main [options]
 Options:
   -h, --help  Show this help message and exit.
 
+Sign in with your @username inside the application login screen.
+
 Configuration is loaded from environment variables or .env file.
 Supported environment variables:
   SERVER_IP            Server IP address (default: 127.0.0.1)
   SERVER_PORT          Server TCP port (default: 9000)
-  CLIENT_USER_ID       Current user unique ID
-  CLIENT_USERNAME      Current user handle
-  CLIENT_DISPLAY_NAME  Current user display name
-  LOCAL_DB_PATH        Path to SQLite cache database
+  LOCAL_DB_PATH        Base path for per-user SQLite cache databases
 ```
 
 ### 4. Running the Application
@@ -377,13 +370,11 @@ Run directly using the production TCP service:
 python -m src.messaging_app.main
 ```
 
-Or configure custom connection parameters via environment variables:
-```bash
-# Example with custom server and user identity (PowerShell)
+Or configure custom server parameters via environment variables:
+```powershell
+# Example with custom server IP/port (PowerShell)
 $env:SERVER_IP="192.168.1.50"
 $env:SERVER_PORT="9000"
-$env:CLIENT_USERNAME="alice"
-$env:CLIENT_DISPLAY_NAME="Alice Smith"
 python -m src.messaging_app.main
 ```
 

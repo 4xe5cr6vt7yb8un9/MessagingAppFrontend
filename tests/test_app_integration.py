@@ -214,13 +214,8 @@ def test_main_entry_point(monkeypatch: pytest.MonkeyPatch) -> None:
     mock_service_instance = MagicMock()
     mock_service_cls.return_value = mock_service_instance
 
-    mock_db_cls = MagicMock()
-    mock_db_instance = MagicMock()
-    mock_db_cls.return_value = mock_db_instance
-
     monkeypatch.setattr(main_module, "MessagingApp", mock_app_cls)
     monkeypatch.setattr(main_module, "TcpMessagingService", mock_service_cls)
-    monkeypatch.setattr(main_module, "DatabaseCache", mock_db_cls)
 
     main_module.main()
 

@@ -6,7 +6,7 @@ import customtkinter
 
 from messaging_app.models.user import User
 from messaging_app.ui.icons import get_icon
-from messaging_app.ui.theme import Theme
+from messaging_app.ui.theme import Theme, format_connection_status
 
 
 class Sidebar(customtkinter.CTkFrame):
@@ -19,6 +19,7 @@ class Sidebar(customtkinter.CTkFrame):
         on_contact_selected: Callable[[User], None],
         on_add_contact_clicked: Callable[[], None],
         on_theme_toggle_clicked: Callable[[], None],
+        on_logout_clicked: Optional[Callable[[], None]] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Sidebar with user header, search input, action button, and contact list."""
@@ -29,6 +30,7 @@ class Sidebar(customtkinter.CTkFrame):
         self._on_contact_selected: Callable[[User], None] = on_contact_selected
         self._on_add_contact_clicked: Callable[[], None] = on_add_contact_clicked
         self._on_theme_toggle_clicked: Callable[[], None] = on_theme_toggle_clicked
+        self._on_logout_clicked: Optional[Callable[[], None]] = on_logout_clicked
 
         self._all_contacts: list[User] = []
         self._displayed_contacts: list[User] = []
@@ -74,6 +76,15 @@ class Sidebar(customtkinter.CTkFrame):
             anchor="w",
         )
         name_label.pack(anchor="w")
+
+        handle_label = customtkinter.CTkLabel(
+            user_info,
+            text=f"@{self._current_user.username}",
+            font=(Theme.FONT_FAMILY, 10),
+            text_color=Theme.TEXT_SECONDARY,
+            anchor="w",
+        )
+        handle_label.pack(anchor="w")
 
         self.connection_pill = customtkinter.CTkLabel(
             user_info,
@@ -133,6 +144,20 @@ class Sidebar(customtkinter.CTkFrame):
         # 4. Scrollable Contact List
         self.contacts_scroll = customtkinter.CTkScrollableFrame(self, fg_color="transparent")
         self.contacts_scroll.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+        if self._on_logout_clicked is not None:
+            self.logout_btn = customtkinter.CTkButton(
+                self,
+                text="Sign Out",
+                height=34,
+                corner_radius=Theme.RADIUS_BUTTON,
+                fg_color=Theme.BG_SURFACE,
+                hover_color=Theme.BG_HOVER,
+                text_color=Theme.TEXT_SECONDARY,
+                font=(Theme.FONT_FAMILY, 12),
+                command=self._on_logout_clicked,
+            )
+            self.logout_btn.pack(fill="x", padx=16, pady=(0, 12))
 
     def set_contacts(self, contacts: list[User]) -> None:
         """Update contacts list and re-apply active search filter."""
@@ -238,16 +263,7 @@ class Sidebar(customtkinter.CTkFrame):
 
     def set_connection_status(self, status: str, detail: str = "") -> None:
         """Update connection indicator text and color based on network status."""
-        st = (status or "").upper()
-        if st == "CONNECTED":
-            text = "● Connected"
-            color = "#10B981"
-        elif st == "RECONNECTING":
-            text = "○ Reconnecting..."
-            color = "#F59E0B"
-        else:
-            text = "✕ Disconnected"
-            color = "#EF4444"
+        text, color = format_connection_status(status)
 
         if hasattr(self, "connection_pill") and self.connection_pill.winfo_exists():
             self.connection_pill.configure(text=text, text_color=color)
