@@ -375,3 +375,149 @@ def test_query_user_fast_fail_disconnected(tmp_path: Path) -> None:
     # timeout <= 0
     assert service.query_user("bob", timeout=0) is None
     assert service.query_user("bob", timeout=-1.0) is None
+
+
+def test_deferred_login_flow_history_sync_and_self_add_guard(tmp_path: Path, mock_messaging_server) -> None:
+    """Verify startup without .env user, @username login, history contact discovery, and self-guard."""
+    host, port, server_pkts, server_conns = mock_messaging_server
+    config = AppConfig(
+        server_ip=host,
+        server_port=port,
+        local_db_path=tmp_path / "chat_cache.db",
+    )
+    service = TcpMessagingService(config=config)
+    assert service.is_authenticated() is False
+
+    service.start()
+    assert wait_until(lambda: service._client.is_connected())
+
+    # No identify sent before user signs in
+    time.sleep(0.1)
+    assert not any(p.get("action") == "identify" for p in server_pkts)
+
+    # Unknown user rejected
+    with pytest.raises(ValueError, match="does not exist"):
+        service.login("missing_user")
+    assert service.is_authenticated() is False
+
+    # Valid @bob sign-in queries server, opens per-user DB, and sends identify
+    user = service.login("@bob")
+    assert user.id == "user_bob"
+    assert user.username == "bob"
+    assert user.display_name == "Bob Martinez"
+    assert service.is_authenticated() is True
+    assert config.user_db_path("bob").exists()
+    assert wait_until(lambda: any(p.get("action") == "identify" and p.get("user_id") == "user_bob" for p in server_pkts))
+
+    # Cannot add yourself as a contact
+    with pytest.raises(ValueError, match="yourself"):
+        service.add_contact("@bob", "")
+
+    # Simulate history_sync containing an unfamiliar peer -> auto-adds contact & notifies
+    sync_events: list[int] = []
+    service.subscribe_history_synced(lambda: sync_events.append(1))
+    conn = server_conns[0]
+    conn.sendall(
+        encode_packet(
+            {
+                "action": "history_sync",
+                "messages": [
+                    {
+                        "message_id": "h_auto_1",
+                        "sender_id": "user_charlie",
+                        "receiver_id": "user_bob",
+                        "content": "Hey Bob!",
+                        "timestamp": datetime.now().isoformat(),
+                    },
+                    {
+                        "message_id": "h_auto_2",
+                        "sender_id": "user_diana",
+                        "receiver_id": "user_bob",
+                        "content": "Hi from Diana!",
+                        "timestamp": datetime.now().isoformat(),
+                    },
+                ],
+            }
+        )
+    )
+    assert wait_until(lambda: len(sync_events) == 1)
+    contact_ids = {c.id for c in service.get_contacts()}
+    assert {"user_charlie", "user_diana"}.issubset(contact_ids)
+    assert len(service.get_messages("user_charlie")) == 1
+    assert len(service.get_messages("user_diana")) == 1
+
+    service.stop()
+
+
+def test_identify_precedes_offline_queued_message_on_reconnect(tmp_path: Path, mock_messaging_server) -> None:
+    """Verify identify is prioritized ahead of offline-queued messages when reconnecting."""
+    host, port, server_pkts, _ = mock_messaging_server
+    config = AppConfig(
+        server_ip=host,
+        server_port=port,
+        client_user_id="user_alice",
+        client_username="alice",
+        client_display_name="Alice Smith",
+        local_db_path=tmp_path / "cache.db",
+    )
+    service = TcpMessagingService(config=config)
+    # Queue outgoing message while disconnected
+    service.send_message("user_bob", "Queued offline")
+    service.start()
+
+    assert wait_until(
+        lambda: any(p.get("action") == "identify" for p in server_pkts)
+        and any(p.get("action") == "message" for p in server_pkts)
+    )
+    actions = [p.get("action") for p in server_pkts]
+    assert actions.index("identify") < actions.index("message")
+    service.stop()
+
+
+def test_placeholder_contacts_upgraded_to_display_names(tmp_path: Path, mock_messaging_server) -> None:
+    """Verify placeholder contacts (user_id) upgrade to real display names from history_sync and query_user_by_id."""
+    host, port, _, server_conns = mock_messaging_server
+    config = AppConfig(
+        server_ip=host,
+        server_port=port,
+        client_user_id="user_alice",
+        client_username="alice",
+        client_display_name="Alice Smith",
+        local_db_path=tmp_path / "cache.db",
+    )
+    db = DatabaseCache(config.local_db_path)
+    # Pre-seed stale placeholder contact as if saved by earlier client build
+    db.insert_contact_if_missing(User("user_charlie", "user_charlie", "user_charlie", "US", False))
+
+    service = TcpMessagingService(config=config, db_cache=db)
+    synced = []
+    service.subscribe_history_synced(lambda: synced.append(1))
+    service.start()
+    assert wait_until(lambda: len(server_conns) > 0 and service._client.is_connected())
+
+    conn = server_conns[0]
+    conn.sendall(
+        encode_packet(
+            {
+                "action": "history_sync",
+                "messages": [
+                    {
+                        "message_id": "h_enrich_1",
+                        "sender_id": "user_charlie",
+                        "sender_username": "charlie",
+                        "sender_display_name": "Charlie Kim",
+                        "sender_is_online": 1,
+                        "receiver_id": "user_alice",
+                        "content": "Display name upgrade!",
+                        "timestamp": datetime.now().isoformat(),
+                    }
+                ],
+            }
+        )
+    )
+    assert wait_until(lambda: len(synced) >= 1)
+    contacts = {c.id: c for c in service.get_contacts()}
+    assert contacts["user_charlie"].display_name == "Charlie Kim"
+    assert contacts["user_charlie"].username == "charlie"
+    assert contacts["user_charlie"].avatar_initials == "CK"
+    service.stop()

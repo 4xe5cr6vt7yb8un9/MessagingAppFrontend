@@ -9,9 +9,6 @@ from messaging_app.config import AppConfig
 CONFIG_ENV_VARS = [
     "SERVER_IP",
     "SERVER_PORT",
-    "CLIENT_USER_ID",
-    "CLIENT_USERNAME",
-    "CLIENT_DISPLAY_NAME",
     "LOCAL_DB_PATH",
 ]
 
@@ -34,20 +31,19 @@ def test_config_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     empty_env = tmp_path / ".empty_env"
     empty_env.write_text("", encoding="utf-8")
 
-    # Clear relevant env vars using monkeypatch
     for key in CONFIG_ENV_VARS:
         monkeypatch.delenv(key, raising=False)
 
     config = AppConfig.from_env(env_path=empty_env)
     assert config.server_ip == "127.0.0.1"
     assert config.server_port == 9000
-    assert config.client_user_id == "user_me"
-    assert config.client_username == "me"
-    assert config.client_display_name == "You"
+    assert config.client_user_id == ""
+    assert config.client_username == ""
+    assert config.client_display_name == ""
     assert config.local_db_path == Path("data/chat_cache.db")
 
 
-def test_config_custom_values(tmp_path: Path):
+def test_config_custom_values_ignore_env_user(tmp_path: Path):
     custom_env = tmp_path / ".custom_env"
     custom_env.write_text(
         "SERVER_IP=192.168.1.50\n"
@@ -61,10 +57,21 @@ def test_config_custom_values(tmp_path: Path):
     config = AppConfig.from_env(env_path=custom_env)
     assert config.server_ip == "192.168.1.50"
     assert config.server_port == 8080
-    assert config.client_user_id == "user_charlie"
-    assert config.client_username == "charlie"
-    assert config.client_display_name == "Charlie Brown"
     assert config.local_db_path == Path("data/custom.db")
+    # User identity is supplied via login screen, not .env
+    assert config.client_user_id == ""
+    assert config.client_username == ""
+    assert config.client_display_name == ""
+
+
+def test_config_user_db_path():
+    config = AppConfig(
+        server_ip="127.0.0.1",
+        server_port=9000,
+        local_db_path=Path("data/chat_cache.db"),
+    )
+    assert config.user_db_path("@Alice") == Path("data/chat_cache_alice.db")
+    assert config.user_db_path("bob_1") == Path("data/chat_cache_bob_1.db")
 
 
 def test_config_invalid_port_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -79,9 +86,6 @@ def test_config_immutable():
     config = AppConfig(
         server_ip="127.0.0.1",
         server_port=9000,
-        client_user_id="user_me",
-        client_username="me",
-        client_display_name="You",
         local_db_path=Path("data/chat_cache.db"),
     )
     with pytest.raises(FrozenInstanceError):
