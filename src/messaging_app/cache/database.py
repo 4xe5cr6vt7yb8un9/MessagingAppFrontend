@@ -53,10 +53,10 @@ class DatabaseCache:
                     is_outgoing INTEGER NOT NULL
                 );
 
-                CREATE INDEX IF NOT EXISTS idx_messages_pair 
+                CREATE INDEX IF NOT EXISTS idx_messages_pair
                 ON messages(sender_id, recipient_id, timestamp);
 
-                CREATE INDEX IF NOT EXISTS idx_messages_recipient_ts 
+                CREATE INDEX IF NOT EXISTS idx_messages_recipient_ts
                 ON messages(recipient_id, timestamp);
                 """
             )
@@ -66,7 +66,7 @@ class DatabaseCache:
         with self._lock, self._get_connection() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO messages 
+                INSERT OR REPLACE INTO messages
                 (id, sender_id, recipient_id, content, timestamp, is_outgoing)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
@@ -80,18 +80,38 @@ class DatabaseCache:
                 ),
             )
 
-    def get_messages(self, contact_id: str) -> list[Message]:
-        """Retrieve all messages exchanged with a specific contact in chronological order."""
+    def get_messages(
+        self,
+        contact_id: str,
+        current_user_id: str | None = None,
+    ) -> list[Message]:
+        """Retrieve messages exchanged with a contact in chronological order.
+
+        When current_user_id is supplied, scopes strictly to pairs involving both
+        current_user_id and contact_id.
+        """
         with self._lock, self._get_connection() as conn:
-            cursor = conn.execute(
-                """
-                SELECT id, sender_id, recipient_id, content, timestamp, is_outgoing
-                FROM messages
-                WHERE sender_id = ? OR recipient_id = ?
-                ORDER BY timestamp ASC
-                """,
-                (contact_id, contact_id),
-            )
+            if current_user_id:
+                cursor = conn.execute(
+                    """
+                    SELECT id, sender_id, recipient_id, content, timestamp, is_outgoing
+                    FROM messages
+                    WHERE (sender_id = ? AND recipient_id = ?)
+                       OR (sender_id = ? AND recipient_id = ?)
+                    ORDER BY timestamp ASC
+                    """,
+                    (current_user_id, contact_id, contact_id, current_user_id),
+                )
+            else:
+                cursor = conn.execute(
+                    """
+                    SELECT id, sender_id, recipient_id, content, timestamp, is_outgoing
+                    FROM messages
+                    WHERE sender_id = ? OR recipient_id = ?
+                    ORDER BY timestamp ASC
+                    """,
+                    (contact_id, contact_id),
+                )
             rows = cursor.fetchall()
             messages: list[Message] = []
             for row in rows:
@@ -113,7 +133,7 @@ class DatabaseCache:
 
     def merge_history(self, server_messages: list[Message]) -> tuple[int, int]:
         """Merge server message history using INSERT OR IGNORE deduplication.
-        
+
         Returns a tuple of (new_messages_count, duplicate_messages_count).
         """
         new_count = 0
@@ -122,7 +142,7 @@ class DatabaseCache:
             for msg in server_messages:
                 cursor = conn.execute(
                     """
-                    INSERT OR IGNORE INTO messages 
+                    INSERT OR IGNORE INTO messages
                     (id, sender_id, recipient_id, content, timestamp, is_outgoing)
                     VALUES (?, ?, ?, ?, ?, ?)
                     """,
@@ -141,19 +161,14 @@ class DatabaseCache:
                     dup_count += 1
         return new_count, dup_count
 
-    def upsert_contact(self, user: User) -> None:
-        """Insert or update contact details in the local SQLite store."""
+    def insert_contact_if_missing(self, user: User) -> bool:
+        """Insert a placeholder contact only if neither id nor username exists yet."""
         with self._lock, self._get_connection() as conn:
-            conn.execute(
+            cursor = conn.execute(
                 """
-                INSERT INTO contacts (id, username, display_name, avatar_initials, is_online)
+                INSERT OR IGNORE INTO contacts
+                (id, username, display_name, avatar_initials, is_online)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    username=excluded.username,
-                    display_name=excluded.display_name,
-                    avatar_initials=excluded.avatar_initials,
-                    is_online=excluded.is_online,
-                    updated_at=CURRENT_TIMESTAMP
                 """,
                 (
                     user.id,
@@ -163,6 +178,56 @@ class DatabaseCache:
                     1 if user.is_online else 0,
                 ),
             )
+            return cursor.rowcount > 0
+
+    def upsert_contact(self, user: User) -> None:
+        """Insert or update contact details in the local SQLite store."""
+        with self._lock, self._get_connection() as conn:
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO contacts (id, username, display_name, avatar_initials, is_online)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        username=excluded.username,
+                        display_name=excluded.display_name,
+                        avatar_initials=excluded.avatar_initials,
+                        is_online=excluded.is_online,
+                        updated_at=CURRENT_TIMESTAMP
+                    """,
+                    (
+                        user.id,
+                        user.username,
+                        user.display_name,
+                        user.avatar_initials,
+                        1 if user.is_online else 0,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                # Reconcile if username already existed under an older row
+                conn.execute(
+                    "DELETE FROM contacts WHERE username = ? AND id != ?",
+                    (user.username, user.id),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO contacts (id, username, display_name, avatar_initials, is_online)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        username=excluded.username,
+                        display_name=excluded.display_name,
+                        avatar_initials=excluded.avatar_initials,
+                        is_online=excluded.is_online,
+                        updated_at=CURRENT_TIMESTAMP
+                    """,
+                    (
+                        user.id,
+                        user.username,
+                        user.display_name,
+                        user.avatar_initials,
+                        1 if user.is_online else 0,
+                    ),
+                )
 
     def get_contacts(self) -> list[User]:
         """Retrieve all cached contacts sorted by online status (online first) then display_name."""

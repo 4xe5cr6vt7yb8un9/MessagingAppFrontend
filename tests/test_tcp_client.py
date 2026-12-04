@@ -225,3 +225,40 @@ def test_tcp_client_unserializable_packet_discarded(mock_server):
     assert server_pkts[0]["msg"] == "ok"
 
     client.stop()
+
+
+def test_tcp_client_priority_packet_preempts_queued_messages(mock_server):
+    host, port, clients = mock_server
+
+    client = TcpClient(
+        host=host,
+        port=port,
+        on_packet=lambda p: None,
+        on_status=lambda s, d: None,
+        reconnect_interval=0.1,
+    )
+
+    # Enqueue message BEFORE starting connection, then enqueue priority handshake
+    client.send_packet({"action": "message", "content": "queued_first"})
+    client.send_priority_packet({"action": "identify", "user_id": "u1"})
+    client.start()
+
+    deadline = time.time() + 2.0
+    while time.time() < deadline and not clients:
+        time.sleep(0.05)
+    assert clients
+
+    server_conn = clients[0]
+    server_conn.settimeout(1.0)
+    raw = b""
+    pkts: list[dict[str, Any]] = []
+    deadline = time.time() + 2.0
+    while time.time() < deadline and len(pkts) < 2:
+        try:
+            raw += server_conn.recv(4096)
+            pkts, raw = decode_lines(raw)
+        except socket.timeout:
+            continue
+
+    assert [p["action"] for p in pkts[:2]] == ["identify", "message"]
+    client.stop()

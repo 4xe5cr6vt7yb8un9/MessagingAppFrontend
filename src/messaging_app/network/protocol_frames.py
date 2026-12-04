@@ -58,8 +58,18 @@ def build_send_message(message_id: str, receiver_id: str, content: str) -> dict[
     }
 
 
-def build_query_user(query_id: str, username: str) -> dict[str, Any]:
-    """Build remote user query request packet."""
+def build_query_user(
+    query_id: str,
+    username: str = "",
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """Build remote user query request packet by username or user_id."""
+    if user_id is not None and not username:
+        return {
+            "action": "query_user",
+            "query_id": query_id,
+            "user_id": user_id,
+        }
     return {
         "action": "query_user",
         "query_id": query_id,

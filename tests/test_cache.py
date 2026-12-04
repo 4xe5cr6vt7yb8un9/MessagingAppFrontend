@@ -140,3 +140,17 @@ def test_connection_closes_deterministically(tmp_path: Path) -> None:
     assert not db_file.exists()
 
 
+def test_get_messages_scoped_to_current_user_and_placeholder_contacts(db_cache: DatabaseCache) -> None:
+    db_cache.save_message(Message("m1", "alice", "bob", "Alice to Bob", datetime(2026, 12, 4, 9, 0), True))
+    db_cache.save_message(Message("m2", "bob", "charlie", "Bob to Charlie", datetime(2026, 12, 4, 9, 1), False))
+
+    scoped = db_cache.get_messages("bob", current_user_id="alice")
+    assert [m.id for m in scoped] == ["m1"]
+
+    bob = User("bob", "bob", "Bob Martinez", "BM", True)
+    assert db_cache.insert_contact_if_missing(bob) is True
+    assert db_cache.insert_contact_if_missing(User("bob", "bob", "Placeholder", "PL", False)) is False
+    assert db_cache.get_contacts()[0].display_name == "Bob Martinez"
+
+
+

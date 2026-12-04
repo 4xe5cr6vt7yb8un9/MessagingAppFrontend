@@ -1,6 +1,6 @@
-"""Persistent TCP client socket engine with auto-reconnection and thread-safe queue."""
+"""Persistent TCP client socket engine with auto-reconnection and priority queue."""
 
-import queue
+from collections import deque
 import select
 import socket
 import threading
@@ -26,7 +26,8 @@ class TcpClient:
         self.on_status = on_status
         self.reconnect_interval = reconnect_interval
 
-        self._send_queue: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._send_queue: deque[dict[str, Any]] = deque()
+        self._queue_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._connected = False
@@ -73,8 +74,26 @@ class TcpClient:
                 self._thread.join(timeout=2.0)
 
     def send_packet(self, packet: dict[str, Any]) -> None:
-        """Enqueue packet for transmission over the socket."""
-        self._send_queue.put(packet)
+        """Enqueue packet at the back of the send queue for transmission."""
+        with self._queue_lock:
+            self._send_queue.append(packet)
+
+    def send_priority_packet(self, packet: dict[str, Any]) -> None:
+        """Enqueue a handshake packet at the front of the queue ahead of pending messages."""
+        with self._queue_lock:
+            self._send_queue.appendleft(packet)
+
+    def _has_pending_packets(self) -> bool:
+        with self._queue_lock:
+            return bool(self._send_queue)
+
+    def _pop_next_packet(self) -> dict[str, Any] | None:
+        with self._queue_lock:
+            return self._send_queue.popleft() if self._send_queue else None
+
+    def _requeue_front(self, packet: dict[str, Any]) -> None:
+        with self._queue_lock:
+            self._send_queue.appendleft(packet)
 
     def _set_status(self, status: str, detail: str = "") -> None:
         """Invoke on_status callback safely without raising exceptions."""
@@ -151,7 +170,7 @@ class TcpClient:
 
         while not self._stop_event.is_set() and self._connected:
             read_socks = [sock]
-            write_socks = [sock] if not self._send_queue.empty() else []
+            write_socks = [sock] if self._has_pending_packets() else []
 
             try:
                 r_ready, w_ready, x_ready = select.select(read_socks, write_socks, read_socks, 0.2)
@@ -163,10 +182,9 @@ class TcpClient:
 
             # Process outgoing packets
             if w_ready:
-                while not self._send_queue.empty():
-                    try:
-                        packet = self._send_queue.get_nowait()
-                    except queue.Empty:
+                while True:
+                    packet = self._pop_next_packet()
+                    if packet is None:
                         break
 
                     try:
@@ -178,9 +196,10 @@ class TcpClient:
                     try:
                         sock.sendall(data)
                     except BlockingIOError:
-                        self._send_queue.put(packet)
+                        self._requeue_front(packet)
                         break
                     except (socket.error, OSError):
+                        self._requeue_front(packet)
                         return
 
             # Process incoming data

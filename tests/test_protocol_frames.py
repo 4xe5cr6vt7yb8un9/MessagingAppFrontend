@@ -56,6 +56,9 @@ def test_build_identify_and_query() -> None:
     assert qry["query_id"] == "q1"
     assert qry["username"] == "bob"
 
+    qry_id = build_query_user("q2", user_id="58008")
+    assert qry_id == {"action": "query_user", "query_id": "q2", "user_id": "58008"}
+
 
 def test_decode_lines_ignores_malformed_and_blank_lines() -> None:
     buffer = b'\n{"action": "valid"}\n   \nnot-valid-json\n{"action": "valid2"}\n'
