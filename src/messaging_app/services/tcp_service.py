@@ -1,6 +1,7 @@
 """Real TCP Messaging Service implementing MessagingServiceProtocol with SQLite cache."""
 
 from datetime import datetime
+import re
 import threading
 from typing import Any, Callable
 import uuid
@@ -72,6 +73,12 @@ class TcpMessagingService:
             return parts[0][:2].upper()
         return (parts[0][0] + parts[-1][0]).upper()
 
+    def _format_display_name(self, username: str) -> str:
+        """Convert a @username handle into a readable fallback display name."""
+        parts = re.split(r"[_.\-\s]+", username.strip())
+        words = [part.capitalize() for part in parts if part]
+        return " ".join(words) if words else username
+
     def is_authenticated(self) -> bool:
         """Return True if a user is currently signed in."""
         return self._current_user is not None
@@ -94,7 +101,7 @@ class TcpMessagingService:
             self._pending_queries.clear()
 
     def login(self, username: str, timeout: float = 5.0) -> User:
-        """Authenticate as an existing remote user by @username and open their local cache."""
+        """Sign in as @username, creating the user on the server if it does not exist."""
         clean_user = username.strip().lstrip("@")
         if not clean_user:
             raise ValueError("Please enter your @username.")
@@ -102,15 +109,28 @@ class TcpMessagingService:
         if not self._client.is_connected():
             raise ConnectionError("Cannot sign in: not connected to server.")
 
-        remote_user = self.query_user(clean_user, timeout=timeout)
-        if remote_user is None:
-            raise ValueError(f"User '@{clean_user}' does not exist on server.")
+        result = self._send_raw_query(
+            lambda qid: build_query_user(query_id=qid, username=clean_user),
+            timeout=timeout,
+        )
+        if result is None:
+            raise ConnectionError("Server did not respond in time. Please check your connection.")
+
+        if result.get("exists", False):
+            raw_display = result.get("display_name")
+            display_name = str(raw_display) if raw_display else self._format_display_name(clean_user)
+            user_id = str(result.get("user_id") or clean_user)
+            user_name = str(result.get("username") or clean_user)
+        else:
+            user_id = f"user_{uuid.uuid4().hex[:8]}"
+            user_name = clean_user
+            display_name = self._format_display_name(clean_user)
 
         authenticated = User(
-            id=remote_user.id,
-            username=remote_user.username,
-            display_name=remote_user.display_name,
-            avatar_initials=remote_user.avatar_initials,
+            id=user_id,
+            username=user_name,
+            display_name=display_name,
+            avatar_initials=self._compute_initials(display_name),
             is_online=True,
         )
         self._current_user = authenticated
@@ -190,13 +210,12 @@ class TcpMessagingService:
 
         return msg
 
-    def _send_query_packet(
+    def _send_raw_query(
         self,
         packet_builder: Callable[[str], dict[str, Any]],
-        fallback_name: str,
         timeout: float = 5.0,
-    ) -> User | None:
-        """Send a query_user packet, wait for reply, and construct a User model if found."""
+    ) -> dict[str, Any] | None:
+        """Send a query_user packet and return the raw response dict, or None on timeout/disconnect."""
         if timeout <= 0 or not self._client.is_connected():
             return None
 
@@ -217,7 +236,17 @@ class TcpMessagingService:
         with self._query_lock:
             self._pending_queries.pop(query_id, None)
 
-        if not result_holder.get("exists", False):
+        return result_holder if result_holder else None
+
+    def _send_query_packet(
+        self,
+        packet_builder: Callable[[str], dict[str, Any]],
+        fallback_name: str,
+        timeout: float = 5.0,
+    ) -> User | None:
+        """Send a query_user packet, wait for reply, and construct a User model if found."""
+        result_holder = self._send_raw_query(packet_builder, timeout=timeout)
+        if not result_holder or not result_holder.get("exists", False):
             return None
 
         raw_display = result_holder.get("display_name")

@@ -64,7 +64,7 @@ class LoginScreen(customtkinter.CTkFrame):
 
         subtitle_lbl = customtkinter.CTkLabel(
             self.card,
-            text="Enter your @username to connect to your account",
+            text="Enter your @username to sign in or create an account",
             font=(Theme.FONT_FAMILY, 12),
             text_color=Theme.TEXT_SECONDARY,
         )

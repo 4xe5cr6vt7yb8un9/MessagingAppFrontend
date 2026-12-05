@@ -395,12 +395,28 @@ def test_deferred_login_flow_history_sync_and_self_add_guard(tmp_path: Path, moc
     time.sleep(0.1)
     assert not any(p.get("action") == "identify" for p in server_pkts)
 
-    # Unknown user rejected
-    with pytest.raises(ValueError, match="does not exist"):
-        service.login("missing_user")
-    assert service.is_authenticated() is False
+    # New user who does not exist yet on server is auto-created and identified
+    new_user = service.login("@sarah_connor")
+    assert new_user.id.startswith("user_")
+    assert new_user.username == "sarah_connor"
+    assert new_user.display_name == "Sarah Connor"
+    assert new_user.avatar_initials == "SC"
+    assert service.is_authenticated() is True
+    assert config.user_db_path("sarah_connor").exists()
+    assert wait_until(
+        lambda: any(
+            p.get("action") == "identify"
+            and p.get("username") == "sarah_connor"
+            and p.get("display_name") == "Sarah Connor"
+            for p in server_pkts
+        )
+    )
 
-    # Valid @bob sign-in queries server, opens per-user DB, and sends identify
+    service.logout()
+    assert service.is_authenticated() is False
+    assert wait_until(lambda: service._client.is_connected())
+
+    # Existing @bob sign-in resolves canonical server user_id and display_name
     user = service.login("@bob")
     assert user.id == "user_bob"
     assert user.username == "bob"
@@ -416,7 +432,7 @@ def test_deferred_login_flow_history_sync_and_self_add_guard(tmp_path: Path, moc
     # Simulate history_sync containing an unfamiliar peer -> auto-adds contact & notifies
     sync_events: list[int] = []
     service.subscribe_history_synced(lambda: sync_events.append(1))
-    conn = server_conns[0]
+    conn = server_conns[-1]
     conn.sendall(
         encode_packet(
             {
@@ -521,3 +537,16 @@ def test_placeholder_contacts_upgraded_to_display_names(tmp_path: Path, mock_mes
     assert contacts["user_charlie"].username == "charlie"
     assert contacts["user_charlie"].avatar_initials == "CK"
     service.stop()
+
+
+def test_login_disconnected_raises_connection_error(tmp_path: Path) -> None:
+    """Verify login raises ConnectionError without creating a session when offline."""
+    config = AppConfig(
+        server_ip="127.0.0.1",
+        server_port=9999,
+        local_db_path=tmp_path / "cache.db",
+    )
+    service = TcpMessagingService(config=config)
+    with pytest.raises(ConnectionError, match="not connected"):
+        service.login("@new_user")
+    assert service.is_authenticated() is False
